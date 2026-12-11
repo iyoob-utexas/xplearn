@@ -1,0 +1,4 @@
+# Local only: app-created folder and per-repo notes for coding sessions.
+.claude/
+MEMORY.md
+.DS_Store

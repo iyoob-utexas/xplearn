@@ -1,0 +1,1603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k-means, step by step</title>
+<!--
+  DS4E explainer pilot: k-means clustering (notebook n6).
+  One plain HTML file. No libraries, no server. Open it in any browser.
+  Two script blocks below:
+    1. "core"  - the k-means maths, with no drawing in it (tested by test-kmeans.js)
+    2. the page - buttons and drawing
+  Three views, chosen from the menu button at the top right:
+    - Lesson:  place centroids, then step through (the default)
+    - Game:    Beat the algorithm
+    - Game:    Predict and reveal
+  The games use a dark look so they are never mistaken for the lesson.
+  Data settings are for the instructor and sit in a closed "Instructor settings" box.
+-->
+<style>
+  /* Plain page styling: a picture on the left, controls on the right. */
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #222; }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; position: relative; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .lead { margin: 0 0 16px; color: #555; }
+  .layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .picture { flex: 1 1 400px; max-width: 560px; }
+  canvas { display: block; background: #fff; border: 1px solid #ccc; border-radius: 6px; width: 100%; height: auto; }
+  #plot { touch-action: none; } /* lets a finger drag a dot instead of scrolling the page */
+  .hint, .note { margin: 6px 0 0; font-size: 0.85rem; color: #666; }
+  .panel { flex: 1 1 280px; max-width: 360px; }
+  fieldset, details { border: 1px solid #ccc; border-radius: 6px; margin: 0 0 12px; padding: 10px 12px; background: #fff; }
+  legend, summary { font-weight: 600; padding: 0 4px; }
+  summary { cursor: pointer; color: #555; }
+  details canvas { margin-top: 10px; border: none; }
+  /* The chart and the step popup that opens on top of it. */
+  .chartWrap { position: relative; }
+  #elbow { cursor: pointer; }
+  .popup { position: absolute; width: 232px; padding: 8px 10px; background: #fff; border: 1.5px solid #D55E00;
+           border-radius: 6px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25); }
+  .popupTop { display: flex; align-items: center; gap: 6px; }
+  .popupTop strong { flex: 1; text-align: center; font-size: 0.9rem; }
+  .popupTop button { padding: 1px 8px; }
+  .popup .note { margin: 4px 0; }
+  .sub { margin: 14px 0 4px; font-size: 0.95rem; }
+  .chartRow { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+  .chartRow label { display: inline; font-size: 0.9rem; }
+  label { display: block; margin: 6px 0 2px; font-size: 0.9rem; }
+  select, input[type=range] { width: 100%; }
+  input[type=number] { font: inherit; width: 4.5em; padding: 6px; }
+  label.check { display: flex; gap: 6px; align-items: center; margin-top: 10px; }
+  button { font: inherit; padding: 8px 12px; margin: 8px 6px 0 0; border: 1px solid #888; border-radius: 6px; background: #fff; color: #222; cursor: pointer; }
+  button.primary { background: #0072B2; border-color: #0072B2; color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .message { margin: 10px 0 0; font-size: 0.92rem; line-height: 1.4; min-height: 4.2em; }
+  /* The lesson's "Set parameters" box. */
+  #k { width: auto; font: inherit; padding: 6px; }
+  .choiceTitle { margin: 10px 0 2px; font-size: 0.9rem; }
+  .choice { margin: 2px 0; }
+  /* The strip under the picture: back / play / next on the left, the description on the right.
+     The description has a fixed height so the page does not jump as its text changes. */
+  .stepBar { display: flex; gap: 12px; align-items: flex-start; margin-top: 8px; padding: 8px 10px;
+             background: #fff; border: 1px solid #ccc; border-radius: 6px; }
+  .stepBar[hidden] { display: none; }
+  .stepButtons { display: flex; flex: none; }
+  .stepButtons button { margin: 0 6px 0 0; min-width: 46px; font-size: 1.05rem; line-height: 1.2; white-space: nowrap; }
+  .stepBar .message { margin: 0; height: 7em; min-height: 0; overflow: auto; }
+  #explain { min-height: 5.6em; }
+  .readout { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0 0 8px; font-size: 0.95rem; }
+  .readout dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 3px 4px; border-top: 1px solid #e4e4e4; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: #555; border-top: none; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #111; vertical-align: -1px; }
+  .score { font-size: 1.3rem; font-weight: 700; margin: 0 0 8px; min-height: 1.6em; }
+
+  /* The menu button (three bars) and the list it opens. */
+  #burger { margin: 0; font-size: 1.2rem; line-height: 1; padding: 8px 12px; }
+  #menu { position: absolute; right: 0; top: 44px; z-index: 5; min-width: 240px; padding: 4px; background: #fff; border: 1px solid #888; border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2); }
+  #menu button { display: block; width: 100%; margin: 0; border: none; text-align: left; background: #fff; color: #222; }
+  #menu button[aria-current="true"] { font-weight: 700; }
+  .badge { display: none; margin-left: 8px; padding: 2px 9px; border-radius: 10px; background: #f0a500; color: #16233b; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; vertical-align: middle; }
+
+  /* GAME LOOK: dark blue page with amber edges, so a game never looks like the lesson. */
+  body.game { background: #16233b; color: #f4f4f4; }
+  body.game .badge { display: inline-block; }
+  body.game .lead, body.game .hint, body.game .note, body.game th { color: #c9d3e6; }
+  body.game fieldset, body.game details { background: #223556; border-color: #f0a500; }
+  body.game legend, body.game summary { color: #ffd166; }
+  body.game th, body.game td { border-top-color: #3a5280; }
+  body.game #plot { border: 3px solid #f0a500; }
+  body.game button { background: #2d446c; color: #fff; border-color: #8fa3c8; }
+  body.game button.primary { background: #f0a500; border-color: #f0a500; color: #16233b; font-weight: 600; }
+  body.game #menu button { background: #fff; color: #222; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1><span id="title"></span><span class="badge">GAME</span></h1>
+      <p class="lead" id="lead"></p>
+    </div>
+    <button id="burger" aria-label="Menu: lesson and games" aria-expanded="false" aria-controls="menu">&#9776;</button>
+    <div id="menu" hidden>
+      <button data-mode="learn">Lesson: step through k-means</button>
+      <button data-mode="beat">Game: Beat the algorithm</button>
+      <button data-mode="predict">Game: Predict and reveal</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="picture">
+      <canvas id="plot" role="img" aria-label="Scatter plot of the data points, coloured by cluster, with the centroids marked"></canvas>
+      <!-- Lesson only: back / play / next, and what the step on screen just did. -->
+      <div id="stepBar" class="stepBar">
+        <div class="stepButtons">
+          <button id="back" aria-label="Back one step" title="Back one step">|&#9664;&#65038;</button>
+          <button id="run" aria-label="Play" title="Play">&#9654;&#65038;</button>
+          <button id="step" aria-label="Next step" title="Next step">&#9654;&#65038;|</button>
+        </div>
+        <p id="explain" class="message" aria-live="polite"></p>
+      </div>
+      <p class="hint" id="hint"></p>
+    </div>
+
+    <div class="panel">
+      <!-- LESSON: what the student sees by default. -->
+      <div id="learnPanel">
+        <fieldset>
+          <legend>1. Set parameters</legend>
+          <label for="k">Number of clusters (k)</label>
+          <select id="k">
+            <option>1</option><option>2</option><option selected>3</option><option>4</option>
+            <option>5</option><option>6</option><option>7</option><option>8</option>
+          </select>
+          <!-- How the centroids get their starting places. -->
+          <p class="choiceTitle">Starting centroids</p>
+          <label class="choice"><input type="radio" name="start" value="random" checked> Generate randomly</label>
+          <label class="choice"><input type="radio" name="start" value="hand"> Place by hand (click the picture)</label>
+          <button id="place" class="primary">Generate centroids</button>
+        </fieldset>
+
+        <details>
+          <summary>Spread, step by step (elbow chart and the work)</summary>
+          <div class="chartWrap">
+            <canvas id="elbow" role="img" aria-label="Chart of spread against the number of clusters, 1 to 8: the run on screen step by step, and the lowest final spread reached so far for each number"></canvas>
+            <!-- Opens when a blue dot of the run on screen is clicked: the work for that one step. -->
+            <div id="stepPopup" class="popup" hidden>
+              <div class="popupTop">
+                <button id="popupPrev" aria-label="Previous step">&lsaquo;</button>
+                <strong id="popupTitle"></strong>
+                <button id="popupNext" aria-label="Next step">&rsaquo;</button>
+                <button id="popupClose" aria-label="Close">&times;</button>
+              </div>
+              <p id="popupSpread" class="note"></p>
+              <table>
+                <thead><tr><th>Cluster</th><th>Points</th><th>Avg dist</th><th>Moved</th></tr></thead>
+                <tbody id="popupWork"></tbody>
+              </table>
+            </div>
+          </div>
+          <p class="note">Blue dots: a run's spread after each step, dropping to its final value. Grey dots: the lowest final spread reached so far for each k. Every run you finish adds one. Click a blue dot of your run to see the work for that step.</p>
+          <div class="chartRow">
+            <button id="simulate">Simulate k = 1 to 8</button>
+            <label><input type="checkbox" id="showPaths" checked> Blue step paths</label>
+          </div>
+          <p class="note">Adds one k at a time, each with the best of several random starts. Then look for the bend: past it, extra clusters help very little.</p>
+          <!-- The work for the step on screen. It sits in this closed block so the lesson screen stays simple. -->
+          <h3 class="sub">The work at this step</h3>
+          <dl class="readout">
+            <dt>Iteration</dt><dd id="iteration"></dd>
+            <dt>Spread (sum of squared distances)</dt><dd id="spread"></dd>
+          </dl>
+          <table>
+            <thead><tr><th>Cluster</th><th>Points</th><th>Avg distance</th><th>Moved</th></tr></thead>
+            <tbody id="work"></tbody>
+          </table>
+        </details>
+      </div>
+
+      <!-- GAME 1: Beat the algorithm. -->
+      <div id="beatPanel" hidden>
+        <fieldset>
+          <legend>Game settings</legend>
+          <label for="beatK">Centroids to place (k)</label>
+          <input type="number" id="beatK" min="1" max="8" value="3">
+          <button id="beatNew">Try again</button>
+          <button id="beatData">New data</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>Your turn</legend>
+          <p id="beatMessage" class="message" aria-live="polite"></p>
+          <button id="beatRun" class="primary">Run k-means</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>Score</legend>
+          <p id="beatScore" class="score" aria-live="polite"></p>
+          <dl class="readout">
+            <dt>Your final spread</dt><dd id="beatYours"></dd>
+            <dt>Best random start</dt><dd id="beatBest"></dd>
+            <dt>Typical random start</dt><dd id="beatTypical"></dd>
+            <dt>Worst random start</dt><dd id="beatWorst"></dd>
+          </dl>
+        </fieldset>
+      </div>
+
+      <!-- GAME 2: Predict and reveal. -->
+      <div id="predictPanel" hidden>
+        <fieldset>
+          <legend>Game settings</legend>
+          <label for="predictK">Centroids (k)</label>
+          <input type="number" id="predictK" min="1" max="8" value="3">
+          <button id="predictNew">New start</button>
+          <button id="predictData">New data</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>Your turn</legend>
+          <p id="predictMessage" class="message" aria-live="polite"></p>
+          <button id="predictReveal" class="primary">Reveal</button>
+          <button id="predictNext">Next move</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>Score</legend>
+          <dl class="readout">
+            <dt>Last guess missed by</dt><dd id="predictLast"></dd>
+            <dt>Average miss</dt><dd id="predictAverage"></dd>
+            <dt>Guesses made</dt><dd id="predictCount"></dd>
+          </dl>
+        </fieldset>
+      </div>
+
+      <!-- INSTRUCTOR: the data behind every view. -->
+      <details>
+        <summary>Instructor settings</summary>
+        <label for="pattern">Data shape</label>
+        <select id="pattern">
+          <option value="separate">Clear groups</option>
+          <option value="overlap">Overlapping groups</option>
+          <option value="bigsmall">One big group, one small</option>
+          <option value="stretched">Two long bands</option>
+          <option value="moons">Two moons</option>
+          <option value="rings">Rings</option>
+          <option value="none">No groups (random scatter)</option>
+        </select>
+        <label for="groups">Groups hidden in the data: <span id="groupsValue"></span></label>
+        <input type="range" id="groups" min="2" max="6" value="3">
+        <label for="count">Number of points: <span id="countValue"></span></label>
+        <input type="range" id="count" min="20" max="300" step="10" value="80">
+        <label class="check"><input type="checkbox" id="outlier"> Include one far-away point</label>
+        <button id="generate">Generate data</button>
+      </details>
+    </div>
+  </div>
+</main>
+
+<script id="core">
+// ===================================================================
+// CORE: the k-means maths. Nothing in this block touches the page,
+// so it can be tested on its own (see test-kmeans.js).
+// All points live in a unit square: x and y run from 0 to 1.
+// ===================================================================
+
+// A repeatable random-number generator. Same seed, same numbers.
+// The page uses Math.random instead; the tests use this so results repeat.
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// One bell-curve random number (mean 0, spread 1), built from two flat ones.
+function randomNormal(rng) {
+  const u = 1 - rng(); // 1 - rng() avoids log(0)
+  const v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+// Keep a value inside the picture.
+function clamp(value) {
+  return Math.min(0.98, Math.max(0.02, value));
+}
+
+// A point near (x, y), nudged by a bell-curve amount in each direction.
+function jitter(x, y, spread, rng) {
+  return { x: clamp(x + spread * randomNormal(rng)), y: clamp(y + spread * randomNormal(rng)) };
+}
+
+// Make one ordinary data point for the chosen shape.
+// i is the point's number; centres are the blob centres (only used by the blob shapes).
+function makePoint(settings, i, centres, rng) {
+  switch (settings.pattern) {
+    case "none":
+      // No groups: anywhere in the square.
+      return { x: clamp(rng()), y: clamp(rng()) };
+    case "moons": {
+      // Two interlocking half-circles. Even-numbered points go on the upper one.
+      const t = Math.PI * rng();
+      const upper = i % 2 === 0;
+      const mx = upper ? Math.cos(t) : 1 - Math.cos(t);
+      const my = upper ? Math.sin(t) : 0.5 - Math.sin(t);
+      return jitter(0.5 + (mx - 0.5) * 0.25, 0.5 + (my - 0.25) * 0.25, 0.02, rng);
+    }
+    case "rings": {
+      // A small circle inside a large one. One point in three goes on the small circle.
+      const angle = 2 * Math.PI * rng();
+      const radius = i % 3 === 0 ? 0.12 : 0.36;
+      return jitter(0.5 + radius * Math.cos(angle), 0.5 + radius * Math.sin(angle), 0.02, rng);
+    }
+    case "bigsmall":
+      // One wide, crowded group and one small tight group beside it. One point in seven is in the small group.
+      return i % 7 === 0 ? jitter(0.74, 0.5, 0.03, rng) : jitter(0.4, 0.5, 0.13, rng);
+    case "stretched":
+      // Two long, thin, side-by-side bands running left to right.
+      return { x: clamp(0.1 + 0.8 * rng()), y: clamp((i % 2 === 0 ? 0.38 : 0.62) + 0.025 * randomNormal(rng)) };
+    default: {
+      // Blobs: tight for "separate", wide for "overlap". Points are dealt out evenly across the blobs.
+      const centre = centres[i % settings.groups];
+      return jitter(centre.x, centre.y, settings.pattern === "separate" ? 0.05 : 0.13, rng);
+    }
+  }
+}
+
+// Make the data. settings = { pattern, groups, count, outlier }.
+//   pattern: "separate", "overlap", "bigsmall", "stretched", "moons", "rings" or "none"
+//   groups:  how many blobs are hidden in the data (blob shapes only)
+//   count:   how many points in total
+//   outlier: true to make one of the points sit far away from the rest
+function generateData(settings, rng) {
+  const points = [];
+  const ordinary = settings.outlier ? settings.count - 1 : settings.count;
+
+  // Blob shapes need a random centre for each blob.
+  const centres = [];
+  if (settings.pattern === "separate" || settings.pattern === "overlap") {
+    for (let g = 0; g < settings.groups; g++) centres.push({ x: 0.2 + 0.6 * rng(), y: 0.2 + 0.6 * rng() });
+  }
+  for (let i = 0; i < ordinary; i++) points.push(makePoint(settings, i, centres, rng));
+
+  // The far-away point goes in whichever corner is farthest from the middle of the data.
+  if (settings.outlier) {
+    const meanX = points.reduce(function (s, p) { return s + p.x; }, 0) / points.length;
+    const meanY = points.reduce(function (s, p) { return s + p.y; }, 0) / points.length;
+    points.push({ x: meanX < 0.5 ? 0.97 : 0.03, y: meanY < 0.5 ? 0.97 : 0.03 });
+  }
+  return points;
+}
+
+// Starting centroids: k data points chosen at random, no repeats.
+function pickCentroids(points, k, rng) {
+  const pool = points.slice();
+  const centroids = [];
+  for (let i = 0; i < k && pool.length > 0; i++) {
+    const index = Math.floor(rng() * pool.length);
+    const chosen = pool.splice(index, 1)[0];
+    centroids.push({ x: chosen.x, y: chosen.y });
+  }
+  return centroids;
+}
+
+// Straight-line distance between two points, and its square.
+function squaredDistance(a, b) {
+  return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+}
+function distance(a, b) {
+  return Math.sqrt(squaredDistance(a, b));
+}
+
+// ASSIGN: give every point the number of its nearest centroid.
+function assignPoints(points, centroids) {
+  return points.map(function (point) {
+    let best = 0;
+    for (let c = 1; c < centroids.length; c++) {
+      if (squaredDistance(point, centroids[c]) < squaredDistance(point, centroids[best])) best = c;
+    }
+    return best;
+  });
+}
+
+// MOVE: move every centroid to the average position of its points.
+// A centroid that owns no points stays where it is.
+function moveCentroids(points, labels, centroids) {
+  return centroids.map(function (centroid, c) {
+    let sumX = 0, sumY = 0, owned = 0;
+    for (let i = 0; i < points.length; i++) {
+      if (labels[i] === c) { sumX += points[i].x; sumY += points[i].y; owned++; }
+    }
+    return owned === 0 ? { x: centroid.x, y: centroid.y } : { x: sumX / owned, y: sumY / owned };
+  });
+}
+
+// The score: add up every point's squared distance to its own centroid.
+// Smaller means tighter clusters. scikit-learn calls this "inertia".
+function spreadWithinClusters(points, labels, centroids) {
+  let total = 0;
+  for (let i = 0; i < points.length; i++) total += squaredDistance(points[i], centroids[labels[i]]);
+  return total;
+}
+
+// A "run" is where the algorithm currently stands:
+//   phase:     "placed"   - centroids are down, points not yet assigned
+//              "assigned" - every point has joined its nearest centroid
+//              "moved"    - centroids have just moved to the middle of their points
+//   centroids: current centroid positions
+//   labels:    which centroid each point belongs to (null before the first assign)
+//   previous:  where the centroids were before the last move (null unless phase is "moved")
+//   iteration: how many times the centroids have moved
+//   done:      true once an assign changes nothing
+
+// Begin a run from centroid positions that have already been chosen (by hand, for example).
+function startRunAt(centroids) {
+  return { phase: "placed", centroids: centroids.slice(), labels: null, previous: null, iteration: 0, done: false };
+}
+
+// Begin a run: put k random centroids on the data.
+function startRun(points, k, rng) {
+  return startRunAt(pickCentroids(points, k, rng));
+}
+
+// Take the next half-step. Assign and move alternate until an assign changes nothing.
+function advance(points, run) {
+  if (run.done) return run;
+
+  if (run.phase === "assigned") {
+    // MOVE half-step.
+    return {
+      phase: "moved",
+      centroids: moveCentroids(points, run.labels, run.centroids),
+      labels: run.labels,
+      previous: run.centroids,
+      iteration: run.iteration + 1,
+      done: false,
+    };
+  }
+
+  // ASSIGN half-step. If no point changed cluster, the centroids cannot move again: done.
+  const labels = assignPoints(points, run.centroids);
+  const unchanged = run.labels !== null && labels.every(function (label, i) { return label === run.labels[i]; });
+  return { phase: "assigned", centroids: run.centroids, labels: labels, previous: null, iteration: run.iteration, done: unchanged };
+}
+
+// After someone drags a point or a centroid by hand: re-assign every point to its
+// nearest centroid and re-open the run, so the next press of Next shows the centroids responding.
+function reassign(points, centroids, iteration) {
+  return { phase: "assigned", centroids: centroids, labels: assignPoints(points, centroids), previous: null, iteration: iteration, done: false };
+}
+
+// Play a run to its end and return the final state.
+// k-means always stops; the cap is only a seat belt against a runaway loop.
+function finishRun(points, run) {
+  for (let i = 0; i < 1000 && !run.done; i++) run = advance(points, run);
+  return run;
+}
+
+// The elbow curve: for each k from 1 to maxK, the smallest final spread found
+// over several random starts. Returns a list where position 0 is k = 1.
+function elbowCurve(points, maxK, tries, rng) {
+  const curve = [];
+  for (let k = 1; k <= maxK; k++) curve.push(bestRunWithPath(points, k, tries, rng).spread);
+  return curve;
+}
+
+// For one k: run k-means from several random starts and keep the run that ends lowest.
+// Returns { spread: its final spread, path: its spread after every half-step, first to last }.
+function bestRunWithPath(points, k, tries, rng) {
+  let best = { spread: Infinity, path: [] };
+  for (let t = 0; t < tries; t++) {
+    let run = startRun(points, k, rng);
+    const path = [];
+    for (let i = 0; i < 1000 && !run.done; i++) { // same seat belt as finishRun
+      run = advance(points, run);
+      path.push(spreadWithinClusters(points, run.labels, run.centroids));
+    }
+    const spread = path[path.length - 1];
+    if (spread < best.spread) best = { spread: spread, path: path };
+  }
+  return best;
+}
+
+// GAME "Beat the algorithm": compare a player's final spread with what k-means
+// reaches from several random starts. Counts how many random starts the player
+// beat, tied and lost to, and reports the best, typical (middle) and worst random result.
+function scoreAgainstRandom(points, yourSpread, k, tries, rng) {
+  const others = [];
+  for (let t = 0; t < tries; t++) {
+    const end = finishRun(points, startRun(points, k, rng));
+    others.push(spreadWithinClusters(points, end.labels, end.centroids));
+  }
+  others.sort(function (a, b) { return a - b; });
+  // Two results closer than this are the same answer reached by different routes.
+  const close = function (value) { return Math.abs(yourSpread - value) <= 1e-9 * (1 + value); };
+  const ties = others.filter(close).length;
+  const wins = others.filter(function (value) { return !close(value) && yourSpread < value; }).length;
+  return { wins: wins, ties: ties, losses: tries - wins - ties, best: others[0], typical: others[Math.floor(tries / 2)], worst: others[tries - 1] };
+}
+
+// GAME "Predict and reveal": which centroid will travel furthest on the next move?
+// Only meaningful when the run's phase is "assigned".
+function biggestMover(points, run) {
+  const next = moveCentroids(points, run.labels, run.centroids);
+  let best = 0;
+  for (let c = 1; c < next.length; c++) {
+    if (distance(next[c], run.centroids[c]) > distance(next[best], run.centroids[best])) best = c;
+  }
+  return best;
+}
+
+// One row of "the work" per centroid: how many points it owns, how far away
+// they are on average, and how far it travelled in the last move.
+function clusterSummary(points, run) {
+  return run.centroids.map(function (centroid, c) {
+    let owned = 0, total = 0;
+    if (run.labels !== null) {
+      for (let i = 0; i < points.length; i++) {
+        if (run.labels[i] === c) { owned++; total += distance(points[i], centroid); }
+      }
+    }
+    return {
+      count: owned,
+      averageDistance: owned === 0 ? 0 : total / owned,
+      moved: run.previous === null ? 0 : distance(run.previous[c], centroid),
+    };
+  });
+}
+
+// Lets the test script load these functions. Ignored by the browser.
+if (typeof module !== "undefined") {
+  module.exports = { makeRng, generateData, pickCentroids, distance, assignPoints, moveCentroids, spreadWithinClusters,
+    startRun, startRunAt, advance, reassign, finishRun, elbowCurve, bestRunWithPath, scoreAgainstRandom, biggestMover, clusterSummary };
+}
+</script>
+
+<script>
+// ===================================================================
+// PAGE: buttons and drawing.
+// ===================================================================
+
+// Settings in one place.
+const RUN_DELAY_MS = 1100;     // pause between half-steps when Play is on in the lesson
+const GAME_DELAY_MS = 450;     // the same, when a game plays a run out
+const DRAW_WIDTH = 560;        // drawing size in CSS pixels
+const DRAW_HEIGHT = 560;       // must equal the width: a stretched picture would show false distances
+const ELBOW_WIDTH = 320;       // size of the small elbow chart
+const ELBOW_HEIGHT = 230;
+const SIMULATE_DELAY_MS = 900;  // pause between one k and the next when simulating
+const ELBOW_TRIES = 10;        // random starts tried for each k when building the elbow chart
+const GAME_TRIES = 20;         // random starts the player is compared with in "Beat the algorithm"
+const MAX_K = 8;
+const MAX_HISTORY = 300;       // how many Back steps are remembered
+const UNITS = 10;              // the picture is treated as 10 units wide when showing distances
+const POINT_REACH = 12;        // how close (pixels) the pointer must be to pick a data point
+const CENTROID_REACH = 14;     // the same, for a centroid
+const UNASSIGNED_COLOUR = "#9a9a9a";
+const GAME_COLOUR = "#f0a500"; // amber: marks the target and the guess in the games
+const CLUSTER_COLOURS = ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#8C6D1F", "#666666"];
+const BLOB_PATTERNS = ["separate", "overlap"]; // the only shapes that use the "groups" slider
+
+// The three views: the title, the line under it, and the hint under the picture.
+const MODES = {
+  learn: {
+    title: "k-means clustering, step by step",
+    lead: "Here is some data. Set the parameters, then step through and watch how the points pull the centroids into place.",
+    hint: "Point at any dot to see its distance to every centroid. Drag a dot or a centroid to move it.",
+  },
+  beat: {
+    title: "Beat the algorithm",
+    lead: "You choose where the centroids start. Can your start beat a random one?",
+    hint: "Click the picture to place a centroid. Drag a centroid to adjust it.",
+  },
+  predict: {
+    title: "Predict and reveal",
+    lead: "Guess where a centroid will move before it does.",
+    hint: "Click the picture to place your guess. Click again to change it.",
+  },
+};
+
+// What the student reads under the lesson buttons, for each situation.
+const EXPLAIN = {
+  none: "Choose the number of clusters, then generate the centroids. Press the button again for a different random start.",
+  placed: "The centroids are in place. Press Next (the right-hand button): every point will join its nearest centroid.",
+  assigned: "ASSIGN. Every point joined its nearest centroid. Each line is that distance. Next, each centroid moves to the middle of its own points.",
+  moved: "MOVE. Each centroid moved to the average position of its points (follow the arrow). A crowd of points, or one far-away point, drags it that way. Next, every point re-checks which centroid is nearest.",
+  done: "DONE. No point changed cluster, so the centroids have nowhere left to move.",
+};
+
+// Everything the page currently knows.
+const state = {
+  mode: "learn", // which view is showing: "learn", "beat" or "predict"
+  points: [],    // the data
+  run: null,     // where the algorithm stands (see "A run" in the core block), or null before centroids exist
+  trails: [],    // every past position of each centroid, for drawing its path
+  history: [],   // earlier moments of the lesson, newest last, for the Back button
+  elbow: [],     // lowest final spread reached so far for k = 1..MAX_K on this data (null = not tried yet)
+  elbowPaths: [], // for each of those, the step-by-step spreads of the run that reached it
+  showPaths: true, // the "Blue step paths" tick box
+  toPlace: null,   // lesson, "Place by hand": how many centroids the student is placing, or null when not placing
+  pick: null,      // which step of the run on screen the popup is showing (0 = first), or null for none
+  pickRun: null,   // the run state of that step, to notice when the step no longer exists
+  spots: [],       // where each of the run's dots sits on the chart, so a click can find one
+  simTimer: null,  // the clock behind "Simulate k = 1 to 8" while it is adding one k at a time
+  simK: 1,         // the k that simulation will add next
+  hover: null,   // index of the data point under the pointer, or null
+  drag: null,    // what is being dragged: { kind: "point" or "centroid", index, moved }, or null
+  timer: null,   // set while a run is playing by itself
+  game: {},      // the current game's own facts (see startBeatRound and startPredictRound)
+};
+
+// Shortcuts to the page elements.
+const el = {};
+["plot", "elbow", "title", "lead", "hint", "burger", "menu", "learnPanel", "beatPanel", "predictPanel",
+ "k", "place", "back", "step", "run", "explain", "stepBar", "iteration", "spread", "work", "simulate", "showPaths",
+ "stepPopup", "popupPrev", "popupNext", "popupClose", "popupTitle", "popupSpread", "popupWork",
+ "beatK", "beatNew", "beatData", "beatRun", "beatMessage", "beatScore", "beatYours", "beatBest", "beatTypical", "beatWorst",
+ "predictK", "predictNew", "predictData", "predictReveal", "predictNext", "predictMessage", "predictLast", "predictAverage", "predictCount",
+ "pattern", "groups", "count", "outlier", "generate", "groupsValue", "countValue"].forEach(function (id) {
+  el[id] = document.getElementById(id);
+});
+
+// Set a canvas up at a given size, sharp on high-resolution screens, and return its pen.
+function setUpCanvas(canvas, width, height) {
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const context = canvas.getContext("2d");
+  context.scale(scale, scale);
+  return context;
+}
+const pen = setUpCanvas(el.plot, DRAW_WIDTH, DRAW_HEIGHT);
+const elbowPen = setUpCanvas(el.elbow, ELBOW_WIDTH, ELBOW_HEIGHT);
+
+// ---------- Drawing ----------
+
+// Convert a point in the unit square to a pixel position (y is flipped so up is up).
+function toPixel(point) {
+  return { x: point.x * DRAW_WIDTH, y: (1 - point.y) * DRAW_HEIGHT };
+}
+
+// Show a distance in picture units, one decimal place. Spread is a squared distance.
+function showDistance(value) {
+  return (value * UNITS).toFixed(1);
+}
+function showSpread(value) {
+  return (value * UNITS * UNITS).toFixed(1);
+}
+
+// Draw a straight line between two unit-square positions.
+function drawLine(from, to) {
+  const a = toPixel(from), b = toPixel(to);
+  pen.beginPath();
+  pen.moveTo(a.x, a.y);
+  pen.lineTo(b.x, b.y);
+  pen.stroke();
+}
+
+// Draw an arrow from one position to another, stopping short of the centroid marker.
+function drawArrow(from, to) {
+  const a = toPixel(from), b = toPixel(to);
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  if (length < 20) return; // too short to be worth an arrow
+  const ux = (b.x - a.x) / length, uy = (b.y - a.y) / length;
+  const tip = { x: b.x - ux * 13, y: b.y - uy * 13 };
+  pen.beginPath();
+  pen.moveTo(a.x, a.y);
+  pen.lineTo(tip.x, tip.y);
+  pen.stroke();
+  pen.beginPath();
+  pen.moveTo(tip.x, tip.y);
+  pen.lineTo(tip.x - ux * 9 - uy * 5, tip.y - uy * 9 + ux * 5);
+  pen.lineTo(tip.x - ux * 9 + uy * 5, tip.y - uy * 9 - ux * 5);
+  pen.closePath();
+  pen.fill();
+}
+
+// Write a number at the middle of a line, on a white patch so it stays readable.
+function drawLabel(from, to, text, colour) {
+  const a = toPixel(from), b = toPixel(to);
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  pen.font = "bold 12px system-ui, sans-serif";
+  pen.textAlign = "center";
+  const width = pen.measureText(text).width + 6;
+  pen.fillStyle = "#fff";
+  pen.fillRect(mid.x - width / 2, mid.y - 9, width, 16);
+  pen.fillStyle = colour;
+  pen.fillText(text, mid.x, mid.y + 4);
+}
+
+// Draw the whole picture from the current state.
+function draw() {
+  const run = state.run;
+  pen.clearRect(0, 0, DRAW_WIDTH, DRAW_HEIGHT);
+
+  // Distance lines from each point to its centroid.
+  // After an assign they go to the current centroid. After a move they go,
+  // faintly, to where the centroid WAS, so the pull on it is visible.
+  if (run && run.labels) {
+    const anchors = run.phase === "moved" ? run.previous : run.centroids;
+    pen.lineWidth = 1;
+    pen.globalAlpha = run.phase === "moved" ? 0.22 : 0.4;
+    state.points.forEach(function (point, i) {
+      pen.strokeStyle = CLUSTER_COLOURS[run.labels[i]];
+      drawLine(point, anchors[run.labels[i]]);
+    });
+    pen.globalAlpha = 1;
+  }
+
+  // The data points: grey until assigned, then coloured by cluster.
+  state.points.forEach(function (point, i) {
+    const p = toPixel(point);
+    pen.beginPath();
+    pen.arc(p.x, p.y, 4, 0, 2 * Math.PI);
+    pen.fillStyle = run && run.labels ? CLUSTER_COLOURS[run.labels[i]] : UNASSIGNED_COLOUR;
+    pen.globalAlpha = 0.8;
+    pen.fill();
+  });
+  pen.globalAlpha = 1;
+
+  if (!run) return; // no centroids yet, nothing more to draw
+
+  // The path each centroid has travelled so far: faint and dotted, so it reads as
+  // "where it came from" and is not mistaken for a line from a point to its centroid.
+  pen.lineWidth = 1.5;
+  pen.globalAlpha = 0.5;
+  pen.setLineDash([2, 5]);
+  state.trails.forEach(function (trail, c) {
+    pen.strokeStyle = CLUSTER_COLOURS[c];
+    for (let i = 1; i < trail.length; i++) drawLine(trail[i - 1], trail[i]);
+  });
+  pen.setLineDash([]);
+  pen.globalAlpha = 1;
+
+  // Just after a move: a dashed ring where each centroid was, and an arrow to where it went.
+  if (run.phase === "moved") {
+    pen.strokeStyle = "#111";
+    pen.fillStyle = "#111";
+    pen.lineWidth = 2;
+    run.previous.forEach(function (old, c) {
+      const p = toPixel(old);
+      pen.setLineDash([4, 3]);
+      pen.beginPath();
+      pen.arc(p.x, p.y, 10, 0, 2 * Math.PI);
+      pen.stroke();
+      pen.setLineDash([]);
+      drawArrow(old, run.centroids[c]);
+    });
+  }
+
+  // The centroids themselves: a large dot with a dark ring and a white cross.
+  run.centroids.forEach(function (centroid, c) {
+    const p = toPixel(centroid);
+    pen.beginPath();
+    pen.arc(p.x, p.y, 10, 0, 2 * Math.PI);
+    pen.fillStyle = CLUSTER_COLOURS[c];
+    pen.fill();
+    pen.lineWidth = 2.5;
+    pen.strokeStyle = "#111";
+    pen.stroke();
+    pen.beginPath();
+    pen.moveTo(p.x - 4, p.y - 4); pen.lineTo(p.x + 4, p.y + 4);
+    pen.moveTo(p.x + 4, p.y - 4); pen.lineTo(p.x - 4, p.y + 4);
+    pen.strokeStyle = "#fff";
+    pen.lineWidth = 2;
+    pen.stroke();
+  });
+
+  if (state.mode === "predict") drawPrediction();
+
+  // The point under the pointer: a dashed line to every centroid, each labelled
+  // with its distance. The shortest one is drawn solid and bold.
+  if (state.hover !== null) {
+    const point = state.points[state.hover];
+    const nearest = assignPoints([point], run.centroids)[0];
+    run.centroids.forEach(function (centroid, c) {
+      pen.strokeStyle = "#111";
+      pen.lineWidth = c === nearest ? 2.5 : 1;
+      pen.setLineDash(c === nearest ? [] : [5, 4]);
+      drawLine(point, centroid);
+      pen.setLineDash([]);
+      drawLabel(point, centroid, showDistance(distance(point, centroid)), c === nearest ? "#111" : "#666");
+    });
+    const p = toPixel(point);
+    pen.beginPath();
+    pen.arc(p.x, p.y, 6, 0, 2 * Math.PI);
+    pen.strokeStyle = "#111";
+    pen.lineWidth = 2;
+    pen.stroke();
+  }
+}
+
+// "Predict and reveal" extras: an amber ring on the centroid being asked about,
+// the player's guess as an amber diamond, and, once revealed, how far off it was.
+function drawPrediction() {
+  const game = state.game, run = state.run;
+  if (game.stage === "finished") return;
+
+  // Ring the centroid in question.
+  const c = toPixel(run.centroids[game.target]);
+  pen.strokeStyle = GAME_COLOUR;
+  pen.lineWidth = 4;
+  pen.beginPath();
+  pen.arc(c.x, c.y, 16, 0, 2 * Math.PI);
+  pen.stroke();
+
+  if (!game.guess) return;
+
+  // After the reveal: a dashed line from the guess to where the centroid really went.
+  if (game.stage === "revealed") {
+    pen.lineWidth = 2;
+    pen.setLineDash([5, 4]);
+    drawLine(game.guess, run.centroids[game.target]);
+    pen.setLineDash([]);
+    drawLabel(game.guess, run.centroids[game.target], showDistance(game.miss), "#111");
+  }
+
+  // The guess itself.
+  const g = toPixel(game.guess);
+  pen.beginPath();
+  pen.moveTo(g.x, g.y - 9); pen.lineTo(g.x + 9, g.y); pen.lineTo(g.x, g.y + 9); pen.lineTo(g.x - 9, g.y);
+  pen.closePath();
+  pen.fillStyle = GAME_COLOUR;
+  pen.fill();
+  pen.strokeStyle = "#111";
+  pen.lineWidth = 2;
+  pen.stroke();
+}
+
+// Every step of the run on screen, oldest first, ending with now. Each is { points, run }.
+// Read from the Back snapshots, so Back and drags keep it right without extra bookkeeping.
+function runSteps() {
+  return state.history.concat([{ points: state.points, run: state.run }])
+    .filter(function (step) { return step.run && step.run.labels; }); // before the first assign there is no work to show
+}
+
+// The spread after each of those steps.
+function spreadPath() {
+  return runSteps().map(function (step) { return spreadWithinClusters(step.points, step.run.labels, step.run.centroids); });
+}
+
+// Draw the elbow chart: the best spread found for each k (grey line, value above each dot),
+// and the run on screen as a column of blue dots at its k, one per step, dropping towards the line.
+function drawElbow() {
+  const left = 20, right = ELBOW_WIDTH - 20, top = 30, bottom = ELBOW_HEIGHT - 28;
+  const values = state.elbow;
+  const run = state.run;
+  const currentK = run ? run.centroids.length : null;
+  const path = spreadPath();
+  const known = values.filter(function (value) { return value !== null; }); // the k values tried so far
+  // The scale must fit everything drawn. With the blue paths on, that includes every path's
+  // starting point, which can sit far above the grey line; with them off, the line fills the chart.
+  const stored = state.showPaths ? state.elbowPaths.filter(function (p) { return p !== null; }) : [];
+  const drawn = known.concat(state.showPaths ? path : path.slice(-1));
+  stored.forEach(function (p) { p.forEach(function (value) { drawn.push(value); }); });
+  const tallest = Math.max.apply(null, drawn.concat([0])) || 1; // "|| 1" avoids dividing by zero
+  const across = function (i) { return left + i * (right - left) / (MAX_K - 1); };
+  const up = function (value) { return bottom - (value / tallest) * (bottom - top); };
+
+  elbowPen.clearRect(0, 0, ELBOW_WIDTH, ELBOW_HEIGHT);
+
+  // Baseline.
+  elbowPen.strokeStyle = "#bbb";
+  elbowPen.lineWidth = 1;
+  elbowPen.beginPath();
+  elbowPen.moveTo(left - 10, bottom + 6);
+  elbowPen.lineTo(right + 10, bottom + 6);
+  elbowPen.stroke();
+
+  // The line joining the values found so far (a k not tried yet is skipped).
+  elbowPen.strokeStyle = "#888";
+  elbowPen.lineWidth = 2;
+  elbowPen.beginPath();
+  let started = false;
+  values.forEach(function (value, i) {
+    if (value === null) return;
+    if (started) elbowPen.lineTo(across(i), up(value)); else elbowPen.moveTo(across(i), up(value));
+    started = true;
+  });
+  elbowPen.stroke();
+
+  // For each k: a dot, its value above it, and a "k" label below (blue for the k in use).
+  elbowPen.textAlign = "center";
+  values.forEach(function (value, i) {
+    elbowPen.font = "12px system-ui, sans-serif";
+    elbowPen.fillStyle = i + 1 === currentK ? "#0072B2" : "#555";
+    elbowPen.fillText("k=" + (i + 1), across(i), bottom + 22);
+    if (value === null) return; // nothing found for this k yet
+    elbowPen.beginPath();
+    elbowPen.arc(across(i), up(value), 3.5, 0, 2 * Math.PI);
+    elbowPen.fillStyle = "#666";
+    elbowPen.fill();
+    elbowPen.font = "10px system-ui, sans-serif";
+    elbowPen.fillText(Math.round(value * UNITS * UNITS), across(i), up(value) - 8);
+  });
+
+  // One blue path: a thin line from a run's first spread down to its last, with a small dot per step.
+  const drawPath = function (x, values) {
+    elbowPen.lineWidth = 1.5;
+    elbowPen.beginPath();
+    elbowPen.moveTo(x, up(values[0]));
+    values.forEach(function (value) { elbowPen.lineTo(x, up(value)); });
+    elbowPen.stroke();
+    values.forEach(function (value) {
+      elbowPen.beginPath();
+      elbowPen.arc(x, up(value), 2.5, 0, 2 * Math.PI);
+      elbowPen.fill();
+    });
+  };
+  elbowPen.strokeStyle = "#0072B2";
+  elbowPen.fillStyle = "#0072B2";
+
+  // The path behind each grey dot: how the run that reached it got there. Slightly faded.
+  if (state.showPaths) {
+    elbowPen.globalAlpha = 0.6;
+    state.elbowPaths.forEach(function (values, i) { if (values !== null) drawPath(across(i), values); });
+    elbowPen.globalAlpha = 1;
+  }
+
+  state.spots = [];
+  if (path.length === 0) { updatePopup(); return; } // the run on screen has not taken a step yet
+
+  // The run on screen: its path so far (if paths are on) and a ring around where it stands now.
+  const x = across(currentK - 1);
+  const now = path[path.length - 1];
+  if (state.showPaths) drawPath(x, path);
+  elbowPen.lineWidth = 2.5;
+  elbowPen.beginPath();
+  elbowPen.arc(x, up(now), 7, 0, 2 * Math.PI);
+  elbowPen.stroke();
+
+  // The spread right now, written beside the ring (on the left for the last columns, so it stays inside).
+  const onLeft = currentK > MAX_K - 2;
+  elbowPen.font = "bold 11px system-ui, sans-serif";
+  elbowPen.textAlign = onLeft ? "right" : "left";
+  elbowPen.fillText(showSpread(now), x + (onLeft ? -13 : 13), up(now) - 9);
+
+  // Where each clickable dot is: every step when the paths are showing, otherwise only the ring.
+  path.forEach(function (value, i) {
+    if (state.showPaths || i === path.length - 1) state.spots.push({ x: x, y: up(value), index: i });
+  });
+
+  // The step the popup is showing gets an orange ring.
+  updatePopup();
+  if (state.pick !== null) {
+    elbowPen.strokeStyle = "#D55E00";
+    elbowPen.lineWidth = 2;
+    elbowPen.beginPath();
+    elbowPen.arc(x, up(path[state.pick]), 5, 0, 2 * Math.PI);
+    elbowPen.stroke();
+  }
+}
+
+// Show, move or hide the step popup so it matches state.pick.
+function updatePopup() {
+  const steps = runSteps();
+  const step = state.pick === null ? null : steps[state.pick];
+  // Close it if nothing is picked, or the picked step is gone (new centroids, Back, a drag).
+  if (!step || step.run !== state.pickRun) {
+    state.pick = null;
+    state.pickRun = null;
+    el.stepPopup.hidden = true;
+    return;
+  }
+
+  // What the step was, its spread, and its table.
+  el.popupTitle.textContent = "Step " + (state.pick + 1) + " of " + steps.length + ": " + (step.run.phase === "moved" ? "move" : "assign");
+  el.popupSpread.textContent = "Spread " + showSpread(spreadWithinClusters(step.points, step.run.labels, step.run.centroids));
+  fillWorkRows(el.popupWork, step.points, step.run);
+  el.popupPrev.disabled = state.pick === 0;
+  el.popupNext.disabled = state.pick === steps.length - 1;
+  el.stepPopup.hidden = false;
+
+  // Put it beside its dot: to the right in the left half of the chart, to the left otherwise.
+  const spot = state.spots.filter(function (s) { return s.index === state.pick; })[0] || { x: 0, y: 0 };
+  const zoom = el.elbow.getBoundingClientRect().width / ELBOW_WIDTH; // the chart may be shown smaller than it is drawn
+  const width = el.stepPopup.offsetWidth;
+  const left = spot.x < ELBOW_WIDTH / 2 ? spot.x * zoom + 14 : spot.x * zoom - 14 - width;
+  const room = el.stepPopup.parentElement.clientWidth - width; // furthest right it can start and still fit
+  el.stepPopup.style.left = Math.max(0, Math.min(left, room)) + "px";
+  el.stepPopup.style.top = Math.max(0, spot.y * zoom - 20) + "px";
+}
+
+// Choose which step the popup shows (null closes it), then redraw the chart.
+function pickStep(index) {
+  const steps = runSteps();
+  state.pick = index !== null && index >= 0 && index < steps.length ? index : null;
+  // With the blue paths off only the last step has a dot on the chart, so only it can be picked.
+  if (!state.showPaths && state.pick !== steps.length - 1) state.pick = null;
+  state.pickRun = state.pick === null ? null : steps[state.pick].run;
+  drawElbow();
+}
+
+// A click on the chart: open the popup for the nearest blue dot, or close it if none is near.
+function clickChart(event) {
+  const box = el.elbow.getBoundingClientRect();
+  const zoom = box.width / ELBOW_WIDTH;
+  const x = (event.clientX - box.left) / zoom, y = (event.clientY - box.top) / zoom;
+  let nearest = null, nearestGap = 12; // must be within 12 pixels of a dot
+  state.spots.forEach(function (spot) {
+    const gap = Math.hypot(spot.x - x, spot.y - y);
+    if (gap <= nearestGap) { nearest = spot.index; nearestGap = gap; } // "<=" so the later of two stacked dots wins
+  });
+  pickStep(nearest);
+}
+
+// ---------- Putting text and numbers on the page ----------
+
+// Fill a work table with one row per centroid, for one moment of a run.
+function fillWorkRows(body, points, run) {
+  body.textContent = "";
+  if (!run) return;
+  clusterSummary(points, run).forEach(function (row, c) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.background = CLUSTER_COLOURS[c];
+    name.appendChild(swatch);
+    name.appendChild(document.createTextNode(" " + (c + 1)));
+    tr.appendChild(name);
+    const assigned = run.labels !== null;
+    [assigned ? row.count : "-", assigned ? showDistance(row.averageDistance) : "-",
+     run.previous ? showDistance(row.moved) : "-"].forEach(function (value) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+}
+
+// "The work" table: the step on screen.
+function fillWorkTable() {
+  fillWorkRows(el.work, state.points, state.run);
+}
+
+// The lesson panel: buttons, explanation, numbers, table and elbow chart.
+function refreshLearn() {
+  const run = state.run;
+  el.back.disabled = state.history.length === 0;
+  const placing = state.toPlace !== null; // still clicking centroids into place by hand
+  const placedSoFar = run ? run.centroids.length : 0;
+  el.step.disabled = !run || run.done || placing;
+  el.run.disabled = !run || run.done || placing;
+  el.run.textContent = state.timer ? "\u275A\u275A" : "\u25B6\uFE0E"; // pause bars, or the play triangle
+  el.run.setAttribute("aria-label", state.timer ? "Pause" : "Play");
+  el.run.title = state.timer ? "Pause" : "Play";
+  el.place.textContent = byHand() ? "Clear and place again" : "Generate centroids";
+  el.iteration.textContent = run ? run.iteration : "-";
+  el.spread.textContent = run && run.labels ? showSpread(spreadWithinClusters(state.points, run.labels, run.centroids)) : "-";
+  el.explain.textContent = placing ? "Click the picture to place a centroid. " + placedSoFar + " of " + state.toPlace + " placed. You can drag one to adjust it."
+    : !run ? EXPLAIN.none
+    : run.done ? EXPLAIN.done + " It took " + run.iteration + " move" + (run.iteration === 1 ? "" : "s") + "."
+    : EXPLAIN[run.phase];
+  fillWorkTable();
+  drawElbow();
+}
+
+// The "Beat the algorithm" panel.
+function refreshBeat() {
+  const game = state.game;
+  const placed = state.run ? state.run.centroids.length : 0;
+  const score = game.score;
+  el.beatRun.disabled = game.stage !== "placing" || placed < game.k;
+  el.beatMessage.textContent =
+    game.stage === "placing" && placed < game.k ? "Place " + game.k + " centroid" + (game.k === 1 ? "" : "s") + " where you think the clusters are. " + placed + " of " + game.k + " placed."
+    : game.stage === "placing" ? "All placed. Drag any centroid to adjust it, then press Run k-means."
+    : game.stage === "running" ? "k-means is running from your start..."
+    : "Finished in " + state.run.iteration + " move" + (state.run.iteration === 1 ? "" : "s") + ". Press Try again to place a new start on the same data.";
+  el.beatScore.textContent = !score ? ""
+    : "You beat " + score.wins + " of " + GAME_TRIES + " fresh random starts" + (score.ties ? ", tied " + score.ties : "") + (score.losses ? ", lost to " + score.losses : "") + ".";
+  el.beatYours.textContent = score ? showSpread(score.yours) : "-";
+  el.beatBest.textContent = score ? showSpread(score.best) : "-";
+  el.beatTypical.textContent = score ? showSpread(score.typical) : "-";
+  el.beatWorst.textContent = score ? showSpread(score.worst) : "-";
+}
+
+// The "Predict and reveal" panel.
+function refreshPredict() {
+  const game = state.game;
+  el.predictReveal.disabled = game.stage !== "guessing" || !game.guess;
+  el.predictNext.disabled = game.stage !== "revealed";
+  const rating = game.miss === null ? "" : game.miss * UNITS < 0.3 ? "Bullseye! " : game.miss * UNITS < 1 ? "Close. " : "Not quite. ";
+  el.predictMessage.textContent =
+    game.stage === "guessing" && !game.guess ? "The amber ring marks one centroid. Where will it move next? Click the picture to place your guess."
+    : game.stage === "guessing" ? "Guess placed. Click again to change it, or press Reveal."
+    : game.stage === "revealed" ? rating + "You were " + showDistance(game.miss) + " away. The centroid moved " + showDistance(game.moved) + ", to the average position of its own points."
+      + (game.miss > game.moved ? " Guessing that it stays put would have been closer." : "") + " Press Next move."
+    : "The centroids have settled. Press New start for another round.";
+  el.predictLast.textContent = game.miss === null ? "-" : showDistance(game.miss);
+  el.predictAverage.textContent = game.rounds ? showDistance(game.total / game.rounds) : "-";
+  el.predictCount.textContent = game.rounds;
+}
+
+// Update everything on the page for the current view, then redraw the picture.
+function refresh() {
+  el.groupsValue.textContent = el.groups.value;
+  el.countValue.textContent = el.count.value;
+  el.groups.disabled = BLOB_PATTERNS.indexOf(el.pattern.value) === -1; // only blob shapes have a number of groups
+  if (state.mode === "learn") refreshLearn();
+  if (state.mode === "beat") refreshBeat();
+  if (state.mode === "predict") refreshPredict();
+  draw();
+}
+
+// ---------- Shared actions ----------
+
+// Stop a run that is playing by itself, if one is going.
+function stopRun() {
+  clearInterval(state.timer);
+  state.timer = null;
+}
+
+// Before starting over: stop any run and let go of anything being dragged.
+function stopEverything() {
+  stopRun();
+  state.drag = null;
+}
+
+// Read k from a number box, forcing it to a whole number between 1 and MAX_K.
+function readK(box) {
+  let k = Math.round(Number(box.value));
+  if (!(k >= 1)) k = 1;
+  if (k > MAX_K) k = MAX_K;
+  box.value = k;
+  return k;
+}
+
+// Start each centroid's travelled path again from where it is now.
+function restartTrails() {
+  state.trails = state.run ? state.run.centroids.map(function (c) { return [c]; }) : [];
+}
+
+// Empty the elbow chart. Used whenever the data changes, because old results no longer apply.
+function clearElbow() {
+  stopSimulation();
+  state.elbow = [];
+  state.elbowPaths = [];
+  for (let k = 1; k <= MAX_K; k++) { state.elbow.push(null); state.elbowPaths.push(null); }
+}
+
+// Put one finished run on the elbow chart at its k: its final spread and the path that led there.
+// If that k already has a result at least as low, the chart keeps what it has.
+function recordOnElbow(k, spread, path) {
+  const before = state.elbow[k - 1];
+  if (before !== null && before <= spread) return;
+  state.elbow[k - 1] = spread;
+  state.elbowPaths[k - 1] = path;
+}
+
+// The "Simulate k = 1 to 8" button: add k = 1, then k = 2, and so on, a moment apart, so the
+// chart builds up in front of the class. The run on screen and its own blue path are left alone.
+function simulateAllK() {
+  if (state.simTimer) return; // already simulating
+  state.simK = 1;
+  state.simTimer = setInterval(simulateNextK, SIMULATE_DELAY_MS);
+  simulateNextK(); // show k = 1 straight away
+}
+
+// Add the next k: the best of several random starts, with the path of that best run.
+function simulateNextK() {
+  const best = bestRunWithPath(state.points, state.simK, ELBOW_TRIES, Math.random);
+  recordOnElbow(state.simK, best.spread, best.path);
+  state.simK++;
+  if (state.simK > MAX_K) stopSimulation();
+  refreshSimulate();
+  drawElbow();
+}
+
+// Stop adding k values (finished, or the data changed underneath).
+function stopSimulation() {
+  if (state.simTimer) clearInterval(state.simTimer);
+  state.simTimer = null;
+  refreshSimulate();
+}
+
+// The simulate button says what it is doing and cannot be pressed twice at once.
+function refreshSimulate() {
+  el.simulate.disabled = state.simTimer !== null;
+  el.simulate.textContent = state.simTimer ? "Simulating k = " + state.simK + "..." : "Simulate k = 1 to " + MAX_K;
+}
+
+// Take the next half-step (assign or move). Used by Next, by Play and by both games.
+function step() {
+  if (!state.run || state.run.done) return;
+  if (state.mode === "learn") remember();
+  state.run = advance(state.points, state.run);
+  if (state.run.phase === "moved") {
+    state.trails.forEach(function (trail, c) { trail.push(state.run.centroids[c]); });
+  }
+  if (state.run.done) {
+    stopRun();
+    if (state.mode === "beat") scoreBeat();
+    // A finished lesson run adds its final spread to the elbow chart.
+    if (state.mode === "learn") {
+      recordOnElbow(state.run.centroids.length, spreadWithinClusters(state.points, state.run.labels, state.run.centroids), spreadPath());
+    }
+  }
+  refresh();
+}
+
+// Begin a fresh round in whichever view is showing.
+function newRound() {
+  stopEverything();
+  state.history = [];
+  if (state.mode === "beat") startBeatRound();
+  else if (state.mode === "predict") startPredictRound();
+  else {
+    state.run = null;
+    state.toPlace = byHand() ? readK(el.k) : null; // by hand: straight back to placing on the fresh picture
+    restartTrails();
+  }
+  refresh();
+}
+
+// "Generate data" / "New data": make new data, then begin a fresh round on it.
+function generate() {
+  state.points = generateData({
+    pattern: el.pattern.value,
+    groups: Number(el.groups.value),
+    count: Number(el.count.value),
+    outlier: el.outlier.checked,
+  }, Math.random);
+  state.hover = null;
+  clearElbow();
+  resetTally();
+  newRound();
+}
+
+// "Predict and reveal" keeps a running average of misses. It starts again whenever
+// the data or k changes, because misses on different set-ups cannot be compared.
+function resetTally() {
+  state.game.rounds = 0;
+  state.game.total = 0;
+}
+
+// Switch view from the menu. The data stays; everything else starts fresh.
+function setMode(mode) {
+  toggleMenu(false);
+  if (mode === state.mode && state.points.length > 0) return; // already there: leave the work on screen alone
+  state.mode = mode;
+  state.game = {};
+  document.body.classList.toggle("game", mode !== "learn");
+  el.title.textContent = MODES[mode].title;
+  el.lead.textContent = MODES[mode].lead;
+  el.hint.textContent = MODES[mode].hint;
+  el.learnPanel.hidden = mode !== "learn";
+  el.stepBar.hidden = mode !== "learn"; // the games have their own buttons and messages
+  el.beatPanel.hidden = mode !== "beat";
+  el.predictPanel.hidden = mode !== "predict";
+  el.menu.querySelectorAll("button").forEach(function (button) {
+    button.setAttribute("aria-current", button.dataset.mode === mode ? "true" : "false");
+  });
+  newRound();
+}
+
+// Open or close the menu.
+function toggleMenu(open) {
+  el.menu.hidden = !open;
+  el.burger.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+// ---------- Lesson actions ----------
+
+// "Generate centroids": put k fresh random centroids on the data and start over.
+function placeCentroids() {
+  stopEverything();
+  state.history = [];
+  if (byHand()) {
+    // Clear the picture and wait for the student to click k centroids into place.
+    state.run = null;
+    state.toPlace = readK(el.k);
+  } else {
+    state.toPlace = null;
+    state.run = startRun(state.points, readK(el.k), Math.random);
+  }
+  restartTrails();
+  refresh();
+}
+
+// Is "Place by hand" chosen in the Set parameters box?
+function byHand() {
+  return document.querySelector("input[name=start]:checked").value === "hand";
+}
+
+// Lesson, "Place by hand": a click on the picture puts the next centroid there.
+// Nothing is assigned yet, so the first press of Next still shows the assign step.
+function placeByHand(position) {
+  const placed = state.run ? state.run.centroids : [];
+  if (state.toPlace === null || placed.length >= state.toPlace) return;
+  state.history = []; // Back must not return to a half-placed set of centroids
+  state.run = startRunAt(placed.concat([position]));
+  restartTrails();
+  if (state.run.centroids.length === state.toPlace) state.toPlace = null; // all placed: the run can begin
+  refresh();
+}
+
+// The number of clusters or the way of starting changed, so the run on screen no longer
+// matches the settings: clear it. By hand, the student places afresh; randomly, they press Generate.
+function parametersChanged() {
+  if (byHand()) { placeCentroids(); return; }
+  stopEverything();
+  state.history = [];
+  state.toPlace = null;
+  state.run = null;
+  restartTrails();
+  refresh();
+}
+
+// Save the present moment so Back can return to it. Called just before anything changes.
+function remember() {
+  state.history.push({
+    points: state.points.slice(),
+    run: state.run,
+    trails: state.trails.map(function (trail) { return trail.slice(); }),
+  });
+  if (state.history.length > MAX_HISTORY) state.history.shift();
+}
+
+// "Back": undo the last step or the last drag.
+function goBack() {
+  if (state.history.length === 0) return;
+  stopEverything();
+  const before = state.history.pop();
+  const dataChanged = before.points.some(function (point, i) { return point !== state.points[i]; });
+  state.points = before.points;
+  state.run = before.run;
+  state.trails = before.trails;
+  state.hover = null;
+  if (dataChanged) clearElbow(); // a dragged data point went back, so earlier results no longer apply
+  refresh();
+}
+
+// "Play": step automatically until done, or pause if already playing.
+function toggleRun() {
+  if (state.timer) stopRun(); else state.timer = setInterval(step, RUN_DELAY_MS);
+  refresh();
+}
+
+// ---------- Game 1: Beat the algorithm ----------
+// state.game = { stage: "placing" | "running" | "scored", k, score }
+
+// Clear the centroids so the player can place a new start on the same data.
+function startBeatRound() {
+  state.run = null;
+  restartTrails();
+  state.game = { stage: "placing", k: readK(el.beatK), score: null };
+}
+
+// The player clicked the picture: put a centroid there, if any are still to place.
+function addCentroid(position) {
+  const placed = state.run ? state.run.centroids : [];
+  if (placed.length >= state.game.k) return;
+  state.run = reassign(state.points, placed.concat([position]), 0);
+  restartTrails();
+  refresh();
+}
+
+// "Run k-means": play the algorithm out from the player's start.
+function runBeat() {
+  if (state.game.stage !== "placing" || !state.run || state.run.centroids.length < state.game.k) return;
+  state.game.stage = "running";
+  state.timer = setInterval(step, GAME_DELAY_MS);
+  refresh();
+}
+
+// The run has finished: compare the player's result with random starts.
+function scoreBeat() {
+  const yours = spreadWithinClusters(state.points, state.run.labels, state.run.centroids);
+  state.game.score = scoreAgainstRandom(state.points, yours, state.game.k, GAME_TRIES, Math.random);
+  state.game.score.yours = yours;
+  state.game.stage = "scored";
+}
+
+// ---------- Game 2: Predict and reveal ----------
+// state.game = { stage: "guessing" | "revealed" | "finished", target, guess, miss, moved, rounds, total }
+//   target: which centroid the player is asked about
+//   guess:  where the player thinks it will go, or null
+//   miss:   how far off the last guess was, or null
+//   rounds, total: guesses made and their summed misses, kept until the view changes
+
+// Random centroids, points assigned, and a question: where does the biggest mover go?
+function startPredictRound() {
+  state.run = advance(state.points, startRun(state.points, readK(el.predictK), Math.random));
+  restartTrails();
+  state.game = {
+    stage: "guessing",
+    target: biggestMover(state.points, state.run),
+    guess: null,
+    miss: null,
+    rounds: state.game.rounds || 0,
+    total: state.game.total || 0,
+  };
+}
+
+// "Reveal": move the centroids and measure how far the guess was from the truth.
+function revealPrediction() {
+  const game = state.game;
+  if (game.stage !== "guessing" || !game.guess) return;
+  step();
+  game.miss = distance(game.guess, state.run.centroids[game.target]);
+  game.moved = distance(state.run.previous[game.target], state.run.centroids[game.target]); // how far it really went
+  game.rounds++;
+  game.total += game.miss;
+  game.stage = "revealed";
+  refresh();
+}
+
+// "Next move": re-assign the points, then ask about the next biggest mover.
+function nextPrediction() {
+  const game = state.game;
+  if (game.stage !== "revealed") return;
+  step();
+  if (state.run.done) {
+    game.stage = "finished";
+  } else {
+    game.stage = "guessing";
+    game.target = biggestMover(state.points, state.run);
+    game.guess = null;
+  }
+  refresh();
+}
+
+// ---------- Pointer: hover, click and drag on the picture ----------
+
+// Where the pointer is, as a position in the unit square (kept inside the picture).
+function pointerPosition(event) {
+  const box = el.plot.getBoundingClientRect();
+  return { x: clamp((event.clientX - box.left) / box.width), y: clamp(1 - (event.clientY - box.top) / box.height) };
+}
+
+// Work out what is under the pointer: a centroid first (they sit on top), then a data point.
+function findTarget(event) {
+  const box = el.plot.getBoundingClientRect();
+  const pointer = { x: (event.clientX - box.left) / box.width * DRAW_WIDTH, y: (event.clientY - box.top) / box.height * DRAW_HEIGHT };
+  function nearestWithin(list, reach) {
+    let best = null, bestGap = reach;
+    list.forEach(function (item, i) {
+      const p = toPixel(item);
+      const gap = Math.hypot(p.x - pointer.x, p.y - pointer.y);
+      if (gap < bestGap) { best = i; bestGap = gap; }
+    });
+    return best;
+  }
+  const centroid = state.run ? nearestWithin(state.run.centroids, CENTROID_REACH) : null;
+  if (centroid !== null) return { kind: "centroid", index: centroid };
+  const point = nearestWithin(state.points, POINT_REACH);
+  return point !== null ? { kind: "point", index: point } : null;
+}
+
+// What may be dragged depends on the view:
+// lesson: anything. Beat the algorithm: your own centroids, before the run. Predict: nothing.
+function canDrag(target) {
+  if (!target) return false;
+  // Lesson: anything, except that while centroids are being placed by hand a click on a
+  // data point must place a centroid there, so only centroids can be picked up.
+  if (state.mode === "learn") return state.toPlace === null || target.kind === "centroid";
+  return state.mode === "beat" && state.game.stage === "placing" && target.kind === "centroid";
+}
+
+// Does a plain click on the picture do something right now?
+// (In the games, and in the lesson while centroids are being placed by hand.)
+function clickPlaces() {
+  if (state.mode === "learn") return state.toPlace !== null;
+  if (state.mode === "beat") return state.game.stage === "placing" && (!state.run || state.run.centroids.length < state.game.k);
+  return state.mode === "predict" && state.game.stage === "guessing";
+}
+
+// Pressing on the picture: pick up something draggable, or else place a centroid or a guess.
+function pressPicture(event) {
+  if (event.button !== 0) return; // main button or a finger only; a right-click must not pick things up
+  const target = findTarget(event);
+  if (canDrag(target)) {
+    stopRun();
+    state.drag = { kind: target.kind, index: target.index, moved: false };
+    el.plot.setPointerCapture(event.pointerId); // keep following the pointer even if it leaves the picture
+    refresh();
+  } else if (clickPlaces()) {
+    if (state.mode === "learn") placeByHand(pointerPosition(event));
+    else if (state.mode === "beat") addCentroid(pointerPosition(event));
+    else { state.game.guess = pointerPosition(event); refresh(); }
+  }
+}
+
+// Moving the pointer either drags what was picked up, or just updates the hover lines.
+function movePointer(event) {
+  if (!state.drag) {
+    const target = findTarget(event);
+    el.plot.style.cursor = canDrag(target) ? "grab" : clickPlaces() ? "crosshair" : "default";
+    const hover = target && target.kind === "point" ? target.index : null;
+    if (hover !== state.hover) { state.hover = hover; draw(); }
+    return;
+  }
+
+  // The first movement of a drag in the lesson is something Back can undo.
+  if (!state.drag.moved && state.mode === "learn") remember();
+  state.drag.moved = true;
+
+  // Put the dragged thing at the pointer.
+  const position = pointerPosition(event);
+  let centroids = state.run ? state.run.centroids : null;
+  if (state.drag.kind === "point") {
+    state.points[state.drag.index] = position;
+  } else {
+    centroids = centroids.slice();
+    centroids[state.drag.index] = position;
+  }
+
+  // If centroids exist, every point re-checks its nearest centroid straight away,
+  // and the run re-opens so the next press of Next shows the centroids responding.
+  // Before the first assign (centroids placed, nothing joined yet) the run simply stays "placed".
+  if (state.run && state.run.labels === null) {
+    state.run = startRunAt(centroids);
+    restartTrails();
+  } else if (state.run) {
+    state.run = reassign(state.points, centroids, state.run.iteration);
+    if (state.drag.kind === "centroid") state.trails[state.drag.index] = [position]; // a hand-moved centroid starts a new path
+  }
+  refresh();
+}
+
+// Letting go drops it. Moving a data point changes the data, so the elbow chart is rebuilt.
+function endDrag() {
+  if (!state.drag) return;
+  if (state.drag.kind === "point" && state.drag.moved) clearElbow();
+  state.drag = null;
+  refresh();
+}
+
+// ---------- Wiring ----------
+
+// Elbow chart: fill in every k.
+el.simulate.addEventListener("click", simulateAllK);
+// Step popup: click a dot to open it, the arrows walk through the steps, the cross closes it.
+el.elbow.addEventListener("click", clickChart);
+el.popupPrev.addEventListener("click", function () { pickStep(state.pick - 1); });
+el.popupNext.addEventListener("click", function () { pickStep(state.pick + 1); });
+el.popupClose.addEventListener("click", function () { pickStep(null); });
+el.elbow.closest("details").addEventListener("toggle", function () { pickStep(null); });
+el.showPaths.addEventListener("change", function () {
+  state.showPaths = el.showPaths.checked;
+  pickStep(state.pick); // re-checks the popup's step against what is now showing, then redraws
+});
+
+// Menu. It closes on a choice, on Escape, or on a click anywhere else.
+el.burger.addEventListener("click", function () { toggleMenu(el.menu.hidden); });
+document.addEventListener("keydown", function (event) { if (event.key === "Escape") toggleMenu(false); });
+document.addEventListener("click", function (event) {
+  if (!el.menu.contains(event.target) && event.target !== el.burger) toggleMenu(false);
+});
+el.menu.querySelectorAll("button").forEach(function (button) {
+  button.addEventListener("click", function () { setMode(button.dataset.mode); });
+});
+
+// Lesson.
+el.place.addEventListener("click", placeCentroids);
+el.k.addEventListener("change", parametersChanged);
+document.querySelectorAll("input[name=start]").forEach(function (radio) { radio.addEventListener("change", parametersChanged); });
+el.back.addEventListener("click", goBack);
+el.step.addEventListener("click", step);
+el.run.addEventListener("click", toggleRun);
+
+// Games. Changing k in a game starts that game's round again.
+el.beatNew.addEventListener("click", newRound);
+el.beatK.addEventListener("change", newRound);
+el.beatData.addEventListener("click", generate);
+el.beatRun.addEventListener("click", runBeat);
+el.predictNew.addEventListener("click", newRound);
+el.predictK.addEventListener("change", function () { resetTally(); newRound(); });
+el.predictData.addEventListener("click", generate);
+el.predictReveal.addEventListener("click", revealPrediction);
+el.predictNext.addEventListener("click", nextPrediction);
+
+// Instructor settings only take effect on "Generate data";
+// the sliders just update their own number labels.
+el.generate.addEventListener("click", generate);
+el.pattern.addEventListener("change", refresh);
+el.groups.addEventListener("input", refresh);
+el.count.addEventListener("input", refresh);
+
+// The picture.
+el.plot.addEventListener("pointerdown", pressPicture);
+el.plot.addEventListener("pointermove", movePointer);
+el.plot.addEventListener("pointerup", endDrag);
+el.plot.addEventListener("pointercancel", endDrag);
+el.plot.addEventListener("pointerleave", function () {
+  if (!state.drag && state.hover !== null) { state.hover = null; draw(); }
+});
+
+// Start in the lesson, with data on screen and no centroids: the student's first move is to place them.
+setMode("learn");
+generate();
+</script>
+</body>
+</html>
